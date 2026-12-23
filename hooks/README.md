@@ -17,12 +17,23 @@ Some of these checks only log a warning until you switch them on, and in my own 
 |---|---|---|
 | [`write_gate.py`](write_gate.py) | PreToolUse hook on Write, Edit and MultiEdit. Flags placeholders, long new deliverables written directly, edits to promoted files, and a drafter writing review or provenance files. | shadow (logs only) |
 | [`promote.py`](promote.py) | The command that moves a draft out of `_workspace/` into a deliverable path and stamps the provenance sidecar. Not a hook. | review check logged; refuses with `PROMOTE_REQUIRE_REVIEW=1` |
-| [`dispatch_guard.py`](dispatch_guard.py) | PreToolUse hook on Agent and Task. Denies a dispatch whose prompt names no verifier. | enforcing |
+| [`dispatch_guard.py`](dispatch_guard.py) | PreToolUse hook on Agent and Task. Logs a dispatch whose prompt names no verifier, and denies it when enforcing. | shadow (logs only) |
 | [`postcompact_verify.py`](postcompact_verify.py) | SessionStart hook (source `compact`). Re-injects the active plan after a compaction. | advisory |
 | [`pre_read_token_estimate.py`](pre_read_token_estimate.py), [`post_read_token_ledger.py`](post_read_token_ledger.py) | Estimate a read before it happens; keep a per-session ledger in the system temp folder. | advisory, silent |
-| [`lib/`](lib/) | Shared hook I/O, the provenance and review-attestation predicates, path matching. | |
-| [`examples/drafter.md`](examples/drafter.md) | A no-shell drafting agent to copy into `.claude/agents/`. | |
+| [`lib/`](lib/) | Shared hook I/O, path matching, the provenance and review checks. `review_attestation.py` is also the command that records a review. | |
+| [`examples/`](examples/) | A drafting agent with no shell and a reviewing agent that can only read, to copy into `.claude/agents/`. | |
 | [`docs/`](docs/) | [Provenance contract](docs/provenance-contract.md), [review attestation contract](docs/review-attestation-contract.md). | |
+
+## Recording a review
+
+Take the hash before the review and record the verdict after it. If someone edited the draft in between, nothing is recorded.
+
+```bash
+python .claude/hooks/lib/review_attestation.py hash _workspace/memo/draft.md
+python .claude/hooks/lib/review_attestation.py record _workspace/memo/draft.md --reviewer independent-reviewer --verdict PASS --sha256 <hash>
+```
+
+The hash ignores line endings, so a draft that git checked out with Windows line endings still counts as the text that was reviewed.
 
 ## Install
 

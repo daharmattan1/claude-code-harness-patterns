@@ -133,3 +133,73 @@ def test_review_missing_sidecar(tmp_path):
 def test_write_attestation_rejects_bad_verdict(tmp_path):
     with pytest.raises(ValueError):
         ra.write_attestation(str(tmp_path / "d.md"), "x", reviewer="editor", verdict="LGTM")
+
+
+# ---- line endings --------------------------------------------------------------------
+
+@pytest.mark.parametrize("other", [b"one\r\ntwo\r\n", b"one\rtwo\r", b"\xef\xbb\xbfone\r\ntwo\r\n"])
+def test_hash_ignores_line_endings_and_bom(tmp_path, other):
+    lf, f = b"one\ntwo\n", tmp_path / "d.md"
+    f.write_bytes(other)
+    assert pv.sha256_bytes(other) == pv.sha256_bytes(lf) == pv.sha256_file(str(f))
+    assert pv.sha256_bytes("one\ntwo\n") == pv.sha256_bytes(lf)
+
+
+def test_hash_of_lf_text_is_the_plain_sha256():
+    # Records of LF text made before this rule stay valid.
+    assert pv.sha256_bytes("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+
+def test_hash_still_sees_a_changed_blank_line():
+    assert pv.sha256_bytes("a\n\nb") != pv.sha256_bytes("a\nb")
+
+
+def test_review_and_provenance_survive_a_crlf_checkout(tmp_path):
+    d = tmp_path / "draft.md"
+    d.write_bytes(b"line one\nline two\n")
+    ra.write_attestation(str(d), "line one\nline two\n", reviewer="editor", verdict="PASS")
+    pv.write_sidecar(str(d), "draft.md", "line one\nline two\n", "_workspace/draft.md")
+    d.write_bytes(b"line one\r\nline two\r\n")
+    assert ra.has_valid_review(str(d)) == (True, "valid")
+    assert pv.has_valid_provenance(str(d))
+
+
+# ---- the review command --------------------------------------------------------------
+
+def test_cli_records_a_review_the_checker_accepts(tmp_path, capsys):
+    d = tmp_path / "draft.md"
+    d.write_bytes(b"body\r\n")
+    assert ra.main(["hash", str(d)]) == 0
+    before = capsys.readouterr().out.strip()
+    assert ra.main(["record", str(d), "--reviewer", "independent-reviewer", "--verdict", "PASS",
+                    "--sha256", before, "--notes", "read twice"]) == 0
+    assert ra.has_valid_review(str(d), content="body\n") == (True, "valid")
+    assert ra.read_attestation(str(d))["notes"] == "read twice"
+
+
+def test_cli_refuses_a_draft_edited_during_the_review(tmp_path, capsys):
+    d = tmp_path / "draft.md"
+    d.write_text("first", encoding="utf-8")
+    ra.main(["hash", str(d)])
+    before = capsys.readouterr().out.strip()
+    d.write_text("second", encoding="utf-8")
+    assert ra.main(["record", str(d), "--reviewer", "editor", "--verdict", "PASS", "--sha256", before]) == 1
+    assert ra.read_attestation(str(d)) is None
+
+
+def test_cli_fail_verdict_is_not_a_pass(tmp_path):
+    d = tmp_path / "draft.md"
+    d.write_text("body", encoding="utf-8")
+    assert ra.main(["record", str(d), "--reviewer", "editor", "--verdict", "FAIL"]) == 0
+    assert not ra.has_valid_review(str(d))[0]
+
+
+def test_cli_missing_draft_is_exit_2(tmp_path):
+    assert ra.main(["hash", str(tmp_path / "none.md")]) == 2
+
+
+def test_example_reviewer_has_no_shell_and_no_write_tool():
+    path = os.path.join(os.path.dirname(__file__), "..", "examples", "reviewer.md")
+    with open(path, encoding="utf-8") as f:
+        tools = [l for l in f if l.startswith("tools:")][0]
+    assert tools.strip() == "tools: Read, Glob, Grep"

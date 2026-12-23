@@ -1,0 +1,22 @@
+{
+  "name": "git-safety-gate",
+  "description": "Stops a Claude Code session from switching branches, pushing to main or creating worktrees in a folder other sessions share.",
+  "author": { "name": "Victor Sowers" },
+  "homepage": "https://github.com/daharmattan1/claude-code-harness-patterns/tree/main/multi-terminal-git",
+  "license": "MIT",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|EnterWorktree|Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/git_safety_gate.py\" 2>/dev/null || python \"${CLAUDE_PLUGIN_ROOT}/git_safety_gate.py\"",
+            "timeout": 10,
+            "onFailure": "continue"
+          }
+        ]
+      }
+    ]
+  }
+}

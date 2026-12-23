@@ -29,7 +29,7 @@ must be new. It pushes that branch; someone still merges the PR.
 |---|---|---|
 | `land-to-main.sh <pr-branch> <commit>...` | Rebuilds the named commits on the remote base and pushes them as a PR branch | No |
 | `newwork.sh [<slug>] [--sparse]` | Drift report, fast-forwards local base, optionally a clean worktree beside the repo | Only the new worktree |
-| `reap-worktrees.sh [--apply]` | Lists (or removes, with `--apply`) worktrees that are fully pushed, clean apart from churn, unlocked and idle | Only reaped worktrees |
+| `reap-worktrees.sh [--apply]` | Lists (or removes, with `--apply`) worktrees that are fully pushed, clean apart from churn, unlocked, idle, and hold no ignored files a tool can't rebuild | Only reaped worktrees |
 
 ## The pre-commit hook
 
@@ -45,6 +45,18 @@ chmod +x /path/to/your/repo/.git/hooks/pre-commit
 Do not run `pre-commit install` afterwards: it overwrites this hook with the stashing one.
 
 ## The git safety gate (Claude Code hook)
+
+As a plugin, run in the project your sessions share (Claude Code 2.1.292 or later):
+
+```bash
+claude plugin install git-safety-gate --scope project --marketplace daharmattan1/claude-code-harness-patterns
+```
+
+This adds the plugin to the project's `.claude/settings.json`, so it leaves your other hooks alone.
+Without `--scope project` it runs in every project you open. Use the plugin or the steps below,
+not both, or the check runs twice.
+
+By hand:
 
 ```bash
 mkdir -p /path/to/your/repo/.claude/hooks
@@ -63,7 +75,7 @@ from either) and the three tools that can create a worktree without a shell comm
       {
         "matcher": "Bash|PowerShell|EnterWorktree|Agent|Task",
         "hooks": [
-          { "type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/git_safety_gate.py\"", "timeout": 10 }
+          { "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/git_safety_gate.py\" 2>/dev/null || python \"$CLAUDE_PROJECT_DIR/.claude/hooks/git_safety_gate.py\"", "timeout": 10 }
         ]
       }
     ]
@@ -71,7 +83,35 @@ from either) and the three tools that can create a worktree without a shell comm
 }
 ```
 
+The command tries `python3` and then `python`, because a machine often has only one of them.
+
+### Settings
+
+Set these in the `env` block of `.claude/settings.json`, or in the shell that starts Claude Code.
+
+| Variable | Effect | Default |
+|---|---|---|
+| `GIT_GATE_STRICT=1` | Also refuses commands that throw away unsaved work: `git reset --hard`, `git clean -f`, `git stash`, `git checkout -f`, `git checkout -- .`, `git checkout <file>`, and `git restore` of the working tree | off, so all of these pass |
+| `GIT_GATE_WORKTREE=ask` | Claude Code asks you about a new worktree instead of refusing it. An agent can't approve its own | refuse |
+| `ALLOW_NEW_WORKTREE=1` | Lets worktrees be created without asking | off |
+
+The likely cause of the March 20 loss was a forced checkout or a stash. `git checkout -f <branch>` is
+refused either way, but a stash passes unless strict is on.
+
+### What still gets past
+
+- **Git run by something else.** A script, Makefile, alias, `eval` or `python -c` that runs git is not read.
+- **A branch name piped into `xargs`.** The name isn't in the command, so there is nothing to check.
+- **Everything in the strict list,** until you turn strict on.
+- **Anything outside Claude Code.** Your own terminal, an editor's git panel and other agents don't run this hook.
+- **A broken hook.** If the script crashes or Python is missing, the command goes ahead.
+- **An agent that opts itself in.** `ALLOW_NEW_WORKTREE=1 git worktree add` works from inside a command. `GIT_GATE_WORKTREE=ask` closes that.
+
 ## Running the reaper on a schedule
+
+A worktree with ignored files that a tool can't rebuild is kept and listed by name. `--drop-ignored`
+removes those too, and the files with them. `REAP_REBUILDABLE` is the list of what counts as
+rebuildable (`node_modules`, `.venv`, `dist` and so on). A folder git can't read is also kept.
 
 The reaper is a dry run unless you pass `--apply`. Run it by hand first and read the report.
 

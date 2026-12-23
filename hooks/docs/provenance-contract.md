@@ -4,7 +4,7 @@ What `lib/provenance.py`, `promote.py` and `write_gate.py` agree on.
 
 ## The sidecar
 
-`promote.py` writes it, after it has replaced the target, from the exact bytes it promoted.
+`promote.py` writes it, after it has replaced the target, from the exact text it promoted.
 The drafting agent never writes it: a sidecar the author writes for itself proves nothing.
 
 Location: `<deliverable>.provenance.json`, next to the deliverable.
@@ -12,7 +12,7 @@ Location: `<deliverable>.provenance.json`, next to the deliverable.
 ```json
 {
   "target_file": "deliverables/memo.md",
-  "target_sha256": "<sha256 of the promoted bytes>",
+  "target_sha256": "<sha256 of the promoted text>",
   "promoted_at": "2026-10-22T14:03:11Z",
   "promoter": "promote.py",
   "workspace_draft": "_workspace/memo/draft.md",
@@ -27,7 +27,11 @@ Location: `<deliverable>.provenance.json`, next to the deliverable.
 
 1. `<path>.provenance.json` exists and parses.
 2. Its `promoter` is the trusted promoter (`promote.py`).
-3. Its `target_sha256` equals the sha256 of the file's current bytes.
+3. Its `target_sha256` equals the sha256 of the file's current text.
+
+The hash reads CRLF and CR as LF and skips a leading byte order mark. `lib/provenance.py` does this
+for both sidecars, so a checkout with Windows line endings does not look like an edit. Any other
+change, a blank line included, does.
 
 The link between draft and deliverable is the explicit `workspace_draft` and `target_file`
 pair the promoter was given. Nothing guesses it from folder names.

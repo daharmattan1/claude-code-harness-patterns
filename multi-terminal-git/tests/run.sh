@@ -16,7 +16,7 @@ export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.com
 export GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.com
 export GIT_CONFIG_GLOBAL="$ROOT/gitconfig"   # isolate from the user's git config
 printf '[init]\n\tdefaultBranch = main\n[core]\n\tautocrlf = false\n\tlongpaths = true\n' > "$GIT_CONFIG_GLOBAL"
-unset NEWWORK_BASE NEWWORK_REMOTE NEWWORK_WT_PREFIX NEWWORK_BRANCH_PREFIX REAP_CHURN REAP_AGE_DAYS 2>/dev/null
+unset NEWWORK_BASE NEWWORK_REMOTE NEWWORK_WT_PREFIX NEWWORK_BRANCH_PREFIX REAP_CHURN REAP_REBUILDABLE REAP_AGE_DAYS 2>/dev/null
 
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); echo "  ok    $1"; }
@@ -166,6 +166,28 @@ check "aged worktree becomes SAFE"          'section SAFE | grep -q "/fresh "'
 out=$(cd "$R" && bash "$BIN/reap-worktrees.sh" --age 0 2>&1)
 check "rename of real work to a churn-looking name is REVIEW" 'section REVIEW | grep -q "/renamed "'
 
+( cd "$R" && printf '.env\ndata/\nnode_modules/\n*.csv\n*.log\n' > .git/info/exclude
+  for w in secrets rebuilt; do git worktree add -q "$P/$w" -b $w && git -C "$P/$w" push -q origin $w; done
+  echo KEY=1 > "$P/secrets/.env"; mkdir -p "$P/secrets/data" "$P/secrets/out dir"
+  echo 1 > "$P/secrets/data/a.csv"; echo 1 > "$P/secrets/out dir/b.csv"; echo x > "$P/secrets/run.log"
+  mkdir -p "$P/rebuilt/node_modules/x" "$P/rebuilt/web/node_modules/y"
+  echo x > "$P/rebuilt/node_modules/x/i.js"; echo x > "$P/rebuilt/web/node_modules/y/i.js" )
+out=$(cd "$R" && bash "$BIN/reap-worktrees.sh" --age 0 2>&1)
+check "ignored .env and data are REVIEW, by name"  'section REVIEW | grep "/secrets " | grep -q "3: \.env, data/, out dir/b.csv"'
+check "node_modules alone is still SAFE"           'section SAFE | grep -q "/rebuilt "'
+out=$(cd "$R" && bash "$BIN/reap-worktrees.sh" --age 0 --apply 2>&1)
+check "--apply keeps the ignored files"            '[ -f "$P/secrets/.env" ] && [ -f "$P/secrets/data/a.csv" ]'
+check "--apply removes the rebuildable one"        '[ ! -d "$P/rebuilt" ]'
+out=$(cd "$R" && bash "$BIN/reap-worktrees.sh" --age 0 --drop-ignored 2>&1)
+check "--drop-ignored dry run names what would go" 'section SAFE | grep "/secrets " | grep -q "will delete.*\.env" && [ -f "$P/secrets/.env" ]'
+out=$(cd "$R" && bash "$BIN/reap-worktrees.sh" --age 0 --drop-ignored --apply 2>&1)
+check "--drop-ignored --apply removes it"          '[ ! -d "$P/secrets" ]'
+
+( cd "$R" && git worktree add -q "$P/damaged" -b damaged && git -C "$P/damaged" push -q origin damaged
+  echo real >> "$P/damaged/a.txt"; echo junk > "$(git -C "$P/damaged" rev-parse --absolute-git-dir)/index" )
+out=$(cd "$R" && bash "$BIN/reap-worktrees.sh" --age 0 --apply 2>&1)
+check "a worktree git cannot read is REVIEW, not clean" 'section REVIEW | grep -q "/damaged " && [ -d "$P/damaged" ]'
+
 mkdir -p "$ROOT/reap-orphans/old-tmp"; set_mtime_days_ago "$ROOT/reap-orphans/old-tmp" 30
 out=$(cd "$R" && REAP_ORPHAN_ROOTS="$ROOT/reap/* $ROOT/reap-orphans/*" bash "$BIN/reap-worktrees.sh" --include-orphans --apply 2>&1)
 check "orphan sweep refuses the repo itself"       'echo "$out" | grep -q "REFUSED.*shared" || [ -d "$R/.git" ]'
@@ -176,6 +198,8 @@ check "an ancestor of the repo is refused"         'echo "$out" | grep -q REFUSE
 
 out=$(cd "$R" && REAP_CHURN= bash "$BIN/reap-worktrees.sh" 2>&1); rc=$?
 check "empty REAP_CHURN is refused"         '[ $rc -eq 2 ]'
+out=$(cd "$R" && REAP_REBUILDABLE= bash "$BIN/reap-worktrees.sh" 2>&1); rc=$?
+check "empty REAP_REBUILDABLE is refused"   '[ $rc -eq 2 ]'
 
 # --------------------------------------------------------------------------------------
 echo

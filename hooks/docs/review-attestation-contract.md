@@ -14,7 +14,9 @@ Either way, a check that trusts the report's existence promotes work nobody revi
 
 ## The sidecar
 
-The reviewer writes it, from the bytes it reviewed, through `write_attestation()`. The drafting
+It is written after the review, from the text that was reviewed, by
+`lib/review_attestation.py record` or by `write_attestation()` in code. A reviewer with no Write
+tool returns its verdict and the session that called it runs the command. The drafting
 agent never writes it: `write_gate.py` denies a drafter-type agent writing any `.review.json`,
 `.provenance.json` or review report (enforcing mode).
 
@@ -23,7 +25,7 @@ Location: `<draft>.review.json`, next to the draft.
 ```json
 {
   "reviewed_file": "_workspace/memo/draft.md",
-  "reviewed_sha256": "<sha256 of the reviewed bytes>",
+  "reviewed_sha256": "<sha256 of the reviewed text>",
   "reviewer": "independent-reviewer",
   "verdict": "PASS",
   "reviewed_at": "2026-10-22T13:58:02Z",
@@ -32,8 +34,22 @@ Location: `<draft>.review.json`, next to the draft.
 }
 ```
 
+`reviewed_sha256` ignores line endings, as in [the provenance contract](provenance-contract.md).
+
 `verdict` is `PASS` or `FAIL`. Recognized reviewers are listed in `KNOWN_REVIEWERS`; an unknown
 name is not rejected on its own, and a caller can require a specific one.
+
+## Making one
+
+```bash
+python .claude/hooks/lib/review_attestation.py hash _workspace/memo/draft.md
+# the reviewer reads the draft and returns a verdict
+python .claude/hooks/lib/review_attestation.py record _workspace/memo/draft.md \
+  --reviewer independent-reviewer --verdict PASS --sha256 <that hash>
+```
+
+Exit 0 means recorded, 1 means the draft changed after the hash was taken, and 2 means the draft
+could not be read. [`examples/reviewer.md`](../examples/reviewer.md) is a reviewer that works this way.
 
 ## The predicate
 

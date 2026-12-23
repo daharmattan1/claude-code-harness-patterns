@@ -9,6 +9,8 @@ the file is the memory. For 8 or more phases use prd_full.md. -->
 |---|---|---|---|---|
 | [YYYY-MM-DD] | [(phases x 2) + 5, x 1.15] | [structural / semantic / adversarial] | [direct / extract_then_assemble] | 1 |
 
+Actions outside the repository, asked for together before iteration 1: [action, check that must pass first, approved on date or pending; or none]
+
 ## Objective
 
 [One or two sentences.]
