@@ -22,7 +22,8 @@ import pre_read_token_estimate as estimate  # noqa: E402
 @pytest.fixture(autouse=True)
 def clean_env(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
-    for var in ("DISPATCH_REQUIRE_MODEL", "DISPATCH_GUARD_SHADOW", "HARNESS_PLAN_GLOB"):
+    for var in ("DISPATCH_REQUIRE_MODEL", "DISPATCH_GUARD_SHADOW", "DISPATCH_GUARD_ENFORCING",
+                "HARNESS_PLAN_GLOB"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
 
@@ -41,10 +42,18 @@ def ledger_rows(tmp_path):
     return [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines()]
 
 
-def test_dispatch_without_verifier_is_denied(tmp_path):
+def test_logs_only_by_default(tmp_path):
+    assert dispatch_guard.handle(dispatch("Summarize the repo.")) is None
+    row = ledger_rows(tmp_path)[-1]
+    assert row["verifier"] == "MISSING" and row["status"] == "would_deny"
+
+
+def test_dispatch_without_verifier_is_denied_when_enforcing(tmp_path, monkeypatch):
+    monkeypatch.setenv("DISPATCH_GUARD_ENFORCING", "1")
     out = dispatch_guard.handle(dispatch("Summarize the repo."))
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert ledger_rows(tmp_path)[-1]["verifier"] == "MISSING"
+    row = ledger_rows(tmp_path)[-1]
+    assert row["verifier"] == "MISSING" and row["status"] == "denied"
 
 
 @pytest.mark.parametrize("prompt", [
@@ -63,6 +72,7 @@ def test_explicit_none_is_allowed_and_logged(tmp_path):
 
 
 def test_model_floor_is_opt_in(monkeypatch):
+    monkeypatch.setenv("DISPATCH_GUARD_ENFORCING", "1")
     prompt = "Your verifier: tests pass."
     assert dispatch_guard.handle(dispatch(prompt)) is None
     monkeypatch.setenv("DISPATCH_REQUIRE_MODEL", "1")
@@ -71,9 +81,17 @@ def test_model_floor_is_opt_in(monkeypatch):
     assert dispatch_guard.handle(dispatch(prompt, agent="my-reviewer")) is None
 
 
-def test_shadow_mode_never_denies(monkeypatch):
-    monkeypatch.setenv("DISPATCH_GUARD_SHADOW", "1")
-    assert dispatch_guard.handle(dispatch("no check named")) is None
+@pytest.mark.parametrize("shadow,enforcing,denies", [
+    ("1", None, False),   # settings written for the first version keep meaning what they said
+    ("0", None, True),
+    ("1", "1", False),    # both set: logging wins
+    (None, "0", False),
+])
+def test_older_shadow_setting_still_works(monkeypatch, shadow, enforcing, denies):
+    for var, val in (("DISPATCH_GUARD_SHADOW", shadow), ("DISPATCH_GUARD_ENFORCING", enforcing)):
+        if val is not None:
+            monkeypatch.setenv(var, val)
+    assert bool(dispatch_guard.handle(dispatch("no check named"))) is denies
 
 
 def test_other_tools_ignored():

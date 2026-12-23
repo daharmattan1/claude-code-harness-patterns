@@ -21,9 +21,11 @@ Save as plans/YYYY-MM-DD_[slug]_active.md; rename to _complete.md when done.
 
 ### Actions outside the repository
 
-| Action | Phase | Who approves |
-|---|---|---|
-| [deploy, migration, public post, payment] | [n] | [person, or "PR + green checks"] |
+Ask for these together before iteration 1.
+
+| Action | Phase | Who approves | Check that must pass first | Approved |
+|---|---|---|---|---|
+| [deploy, migration, public post, payment] | [n] | [person, or "PR + green checks"] | [check] | [date and their words, or pending] |
 
 ## Objective
 

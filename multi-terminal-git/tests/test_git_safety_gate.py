@@ -5,6 +5,7 @@ Each `allow_*` case is a negative control: a command the gate must let through.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -20,6 +21,7 @@ GATE = os.path.join(os.path.dirname(__file__), "..", "hooks", "git_safety_gate.p
 def clean_env(monkeypatch):
     monkeypatch.delenv("ALLOW_NEW_WORKTREE", raising=False)
     monkeypatch.delenv("GIT_GATE_STRICT", raising=False)
+    monkeypatch.delenv("GIT_GATE_WORKTREE", raising=False)
 
 
 def bash(cmd):
@@ -200,3 +202,170 @@ def test_dash_c_points_the_branch_lookup(tmp_path):
     feature = git_repo(tmp_path / "f", "feature-x")
     main_repo = git_repo(tmp_path / "m", "main")
     assert denied(bash_in("git -C %s push" % main_repo.replace("\\", "/"), feature))
+
+
+# ---- 2026-12: login shells, keywords, wrappers, gh ---------------------------------------
+
+@pytest.mark.parametrize("cmd", [
+    'bash -lc "git checkout main"',             # bug: only a bare -c was recognized
+    'bash -o pipefail -ec "git push origin main"',
+    "if true; then git checkout main; fi",       # bug: the keyword was read as the command
+    "for i in 1 2; do git switch main; done",
+    "if git checkout main; then ls; fi",
+    "false || { git checkout main; }",
+    "! git checkout main",
+    "timeout 60 git push origin main",           # bug: the duration was read as the command
+    "timeout -k 5 --signal=KILL 60 git push origin main",
+    "sudo -u me git checkout main",
+    "env -u X -i FOO=1 git checkout main",
+    "nice -n 5 git checkout main",
+    "/usr/bin/time -p git checkout main",
+    "echo x | xargs -n 1 git push origin main",
+    "gh pr checkout 12",                         # bug: gh switches the shared tree too
+    "gh -R owner/repo pr checkout 12",
+    "gh co 12",
+])
+def test_wrapped_commands_are_denied(cmd):
+    assert denied(bash(cmd)), cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "timeout 60 git status", "if git diff --quiet; then echo clean; fi",
+    'bash -lc "git status"', "command -v git", "bash scripts/check.sh -c main",
+    "echo timeout 60 git push origin main", "gh pr view 12", "gh pr checkout --help",
+    "git diff --name-only | xargs git checkout --",
+])
+def test_wrapped_ordinary_commands_are_allowed(cmd):
+    assert bash(cmd) is None, cmd
+
+
+def test_pwsh_command_without_quotes_is_denied():
+    assert denied(pwsh("pwsh -NoProfile -Command git checkout main"))
+
+
+# ---- restoring a file without `--` -------------------------------------------------------
+
+@pytest.fixture
+def repo_with_file(tmp_path):
+    path = git_repo(tmp_path / "r", "work")
+    for name in ("README.md", "both"):
+        with open(os.path.join(path, name), "w") as f:
+            f.write("x")
+    who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run(["git", "-C", path, "add", "."], check=True)
+    subprocess.run(["git", "-C", path] + who + ["commit", "-qm", "x", "--no-verify"], check=True)
+    subprocess.run(["git", "-C", path, "branch", "both"], check=True)
+    os.mkdir(os.path.join(path, "sub"))
+    return path
+
+
+@pytest.mark.parametrize("cmd", ["git checkout README.md", "git checkout work README.md",
+                                 "git checkout --theirs README.md"])
+def test_file_restore_without_dashes_is_allowed(repo_with_file, cmd):   # bug: read as a branch
+    assert bash_in(cmd, repo_with_file) is None
+
+
+@pytest.mark.parametrize("cmd", [
+    "git checkout both",                         # a file AND a branch: git takes the branch
+    "git checkout work", "git checkout no-such-name",
+    "git checkout --conflict merge work",
+    "cd elsewhere && git checkout README.md",    # cannot see that folder, so do not guess
+])
+def test_anything_that_may_be_a_branch_is_still_denied(repo_with_file, cmd):
+    assert denied(bash_in(cmd, repo_with_file)), cmd
+
+
+def test_strict_still_denies_a_file_restore(monkeypatch, repo_with_file):
+    monkeypatch.setenv("GIT_GATE_STRICT", "1")
+    assert "discards uncommitted work" in str(bash_in("git checkout README.md", repo_with_file))
+
+
+def test_cd_is_followed_for_a_bare_push(tmp_path):   # bug: checked the folder it started in
+    feature = git_repo(tmp_path / "f", "feature-x")
+    git_repo(tmp_path / "f" / "inner", "main")
+    assert denied(bash_in("cd inner && git push", feature))
+    assert bash_in("cd inner && ls", feature) is None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Git Bash paths")
+def test_git_bash_drive_paths_are_understood(tmp_path):
+    main_repo = git_repo(tmp_path / "m", "main").replace("\\", "/")
+    feature = git_repo(tmp_path / "f", "feature-x")
+    assert denied(bash_in("git -C /%s%s push" % (main_repo[0].lower(), main_repo[2:]), feature))
+
+
+# ---- GIT_GATE_WORKTREE=ask ---------------------------------------------------------------
+
+def kind(out):
+    return out["hookSpecificOutput"]["permissionDecision"] if out else None
+
+
+def test_ask_mode_hands_worktrees_to_the_person(monkeypatch):
+    monkeypatch.setenv("GIT_GATE_WORKTREE", "ask")
+    assert kind(bash("git worktree add ../wt")) == "ask"
+    assert kind(bash("ALLOW_NEW_WORKTREE=1 git worktree add ../wt")) == "ask"  # no opting itself in
+    assert kind(gate.check({"tool_name": "EnterWorktree", "tool_input": {}})) == "ask"
+    assert kind(gate.check({"tool_name": "Agent", "tool_input": {"isolation": "worktree"}})) == "ask"
+    assert kind(bash("git worktree list")) is None
+
+
+def test_ask_mode_never_softens_a_branch_switch(monkeypatch):
+    monkeypatch.setenv("GIT_GATE_WORKTREE", "ask")
+    assert kind(bash("git worktree add ../wt && git checkout main")) == "deny"
+
+
+# ---- the plugin --------------------------------------------------------------------------
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+PLUGIN = os.path.join(ROOT, "multi-terminal-git", "hooks")
+
+
+def read_json(*parts):
+    with open(os.path.join(*parts), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def plugin_hook():
+    entry, = read_json(PLUGIN, ".claude-plugin", "plugin.json")["hooks"]["PreToolUse"]
+    return entry
+
+
+def test_marketplace_points_at_the_plugin():
+    entry, = read_json(ROOT, ".claude-plugin", "marketplace.json")["plugins"]
+    assert os.path.samefile(os.path.join(ROOT, entry["source"]), PLUGIN)
+    assert entry["name"] == read_json(PLUGIN, ".claude-plugin", "plugin.json")["name"]
+
+
+def test_plugin_and_manual_install_watch_the_same_tools():
+    with open(os.path.join(ROOT, "multi-terminal-git", "INSTALL.md"), encoding="utf-8") as f:
+        assert '"matcher": "%s"' % plugin_hook()["matcher"] in f.read()
+
+
+def find_sh():
+    git = shutil.which("git")
+    if os.name == "nt" and git:  # a bare "bash" can be the WSL launcher
+        for rel in ("../bin/bash.exe", "../../bin/bash.exe"):
+            cand = os.path.normpath(os.path.join(os.path.dirname(git), rel))
+            if os.path.isfile(cand):
+                return cand
+    return shutil.which("sh")
+
+
+@pytest.mark.parametrize("names", [("python3",), ("python",), ("python3", "python")])
+def test_plugin_command_finds_python_under_either_name(tmp_path, names):
+    """macOS and many Linux systems have only python3; Windows has python, plus a python3 that
+    is a Microsoft Store stub exiting 49. Each case leaves a stub under the missing name."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in ("python3", "python"):
+        real = '#!/bin/sh\nexec "%s" "$@"\n' % sys.executable.replace("\\", "/")
+        stub = "#!/bin/sh\necho 'Python was not found' >&2\nexit 49\n"
+        (bin_dir / name).write_text(real if name in names else stub, newline="\n")
+        (bin_dir / name).chmod(0o755)
+    env = dict(os.environ, CLAUDE_PLUGIN_ROOT=PLUGIN.replace("\\", "/"),
+               PATH=str(bin_dir) + os.pathsep + os.environ["PATH"])
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git checkout main"}})
+    p = subprocess.run([find_sh(), "-c", plugin_hook()["hooks"][0]["command"]],
+                       input=payload, capture_output=True, text=True, env=env)
+    assert p.returncode == 0, p.stderr
+    assert denied(json.loads(p.stdout))

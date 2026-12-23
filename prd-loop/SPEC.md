@@ -29,6 +29,12 @@ automated loop matches on the string, so an echo elsewhere can stop or restart i
 One action per iteration is the rule that makes the file trustworthy. An agent that does
 five things and then updates state loses all five to a compaction in the middle.
 
+One action per iteration is not one iteration per session. Keep going, phase after phase, in the same
+session. The first version of this loop stopped after each phase to start with a clean context, and
+someone had to restart it by hand. The file already covers a compaction, so a long
+session is no reason to stop. Stop for a decision only a person can make, a permission nobody has
+given, a check that keeps failing, or a limit you were asked to keep.
+
 One action per iteration shrinks the uncertainty after an interruption to one action. It does
 not remove it. A file updated after the action cannot tell an action that never happened from
 one that succeeded just before the session died. For a local edit that is harmless: re-reading
@@ -77,7 +83,11 @@ Sections, in this order:
 | Cross-model review | true for 10 or more phases: review the plan before the first iteration |
 
 List any action that reaches outside the repository (a deploy, a production migration, a
-public post) with who approves it. Decide that before the run, not when the agent reaches it.
+public post) with who approves it. Ask for those approvals together, before the first iteration, so
+the run doesn't stop overnight on a yes the person could have given at the start. For each one, say
+what will happen and which check has to pass first, and write the answer down with its date. An
+approval covers only what it says. Anything left unanswered is asked when the run gets there, and a
+choice that needs something to look at, such as a draft or a design, waits for its phase.
 
 ## 3. Success criteria
 

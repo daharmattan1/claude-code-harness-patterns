@@ -6,15 +6,17 @@ can pass. So a dispatch prompt must say what decides success: "Your verifier: th
 exits 0 and the CSV has 47 rows." If none applies, write `verifier: none (reason)`; that
 is allowed, and it lands in the ledger, so the exception is visible later.
 
-Every dispatch, allowed or denied, appends one row to .claude/logs/dispatch_ledger.jsonl:
-the route, the verifier state and the model. That row survives a compaction; the
+It only logs until you set DISPATCH_GUARD_ENFORCING=1. Every dispatch appends one row to
+.claude/logs/dispatch_ledger.jsonl: the route, the verifier state, the model, and `allowed`,
+`would_deny` (logging only) or `denied` (enforcing). That row survives a compaction; the
 conversation that launched the subagent may not.
 
 Optional cost floor: with DISPATCH_REQUIRE_MODEL=1, a dispatch to a generic built-in type
 (general-purpose, Explore, Plan) must pass an explicit model, so its tier is a choice
-rather than whatever the parent session runs.
+rather than whatever the parent session runs. It denies only when the guard is enforcing.
 
-DISPATCH_GUARD_SHADOW=1 logs denials without enforcing them. The hook fails open.
+The older DISPATCH_GUARD_SHADOW still works: 1 keeps the guard logging whatever else is set,
+and 0 turns enforcement on. The hook fails open.
 """
 import hashlib
 import os
@@ -44,6 +46,11 @@ NO_MODEL = (
     "pins one.")
 
 
+def enforcing():
+    shadow = os.environ.get("DISPATCH_GUARD_SHADOW")
+    return shadow != "1" and (os.environ.get("DISPATCH_GUARD_ENFORCING") == "1" or shadow == "0")
+
+
 def handle(payload):
     if payload.get("tool_name", "") not in DISPATCH_TOOLS:
         return None
@@ -64,9 +71,9 @@ def handle(payload):
         "agent": agent or "(unnamed)",
         "model": model or "(inherited)",
         "verifier": "bypassed" if bypassed else ("named" if named else "MISSING"),
-        "status": "allowed" if allowed else "denied",
+        "status": "allowed" if allowed else "denied" if enforcing() else "would_deny",
     })
-    if allowed or os.environ.get("DISPATCH_GUARD_SHADOW") == "1":
+    if allowed or not enforcing():
         return None
     return hook_io.deny(NO_MODEL % (agent or "(none)") if untiered else NO_VERIFIER)
 

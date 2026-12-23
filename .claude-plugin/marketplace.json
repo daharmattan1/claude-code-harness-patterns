@@ -1,0 +1,12 @@
+{
+  "name": "claude-code-harness-patterns",
+  "description": "A git check for running several Claude Code sessions in one folder on one branch.",
+  "owner": { "name": "Victor Sowers" },
+  "plugins": [
+    {
+      "name": "git-safety-gate",
+      "source": "./multi-terminal-git/hooks",
+      "description": "Stops a Claude Code session from switching branches, pushing to main or creating worktrees in a folder other sessions share."
+    }
+  ]
+}

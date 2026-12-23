@@ -10,10 +10,21 @@ the draft after a clean review. This module records the second.
   review_attestation.py written BEFORE promotion, from the draft bytes, by a reviewer that
                         is not the drafter.
 
+Run it to make a record:
+
+    python hooks/lib/review_attestation.py hash _workspace/memo/draft.md
+    python hooks/lib/review_attestation.py record _workspace/memo/draft.md \\
+        --reviewer independent-reviewer --verdict PASS --sha256 <hash printed before the review>
+
+Take the hash before the reviewer reads. With --sha256, a draft edited while the review ran is
+refused (exit 1) instead of being recorded as reviewed.
+
 Honest limit: reviewer identity is procedural, not cryptographic. The hash binding catches
 edits after review; it cannot prove who wrote the record.
 """
+import argparse
 import json
+import sys
 import time
 
 from provenance import sha256_bytes, sha256_file  # one hashing implementation for both sidecars
@@ -91,3 +102,39 @@ def write_attestation(draft_path, reviewed_content, reviewer, verdict,
     with open(sidecar_path(draft_path), "w", encoding="utf-8") as f:
         json.dump(record, f, indent=2)
     return record
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Record a review verdict for the exact text reviewed.")
+    cmds = ap.add_subparsers(dest="cmd")
+    cmds.required = True
+    h = cmds.add_parser("hash", help="print the draft's hash; run this before the review")
+    r = cmds.add_parser("record", help="write <draft>.review.json; run this after the review")
+    for p in (h, r):
+        p.add_argument("draft")
+    r.add_argument("--reviewer", required=True, help="who read it; never the agent that wrote it")
+    r.add_argument("--verdict", required=True, choices=sorted(VALID_VERDICTS))
+    r.add_argument("--sha256", help="the hash printed before the review")
+    r.add_argument("--notes", default="")
+    a = ap.parse_args(argv)
+    try:
+        with open(a.draft, "rb") as f:
+            data = f.read()
+    except OSError as exc:
+        print("cannot read the draft: %s" % exc, file=sys.stderr)
+        return 2
+    now = sha256_bytes(data)
+    if a.cmd == "hash":
+        print(now)
+        return 0
+    if a.sha256 and a.sha256.strip().lower() != now:
+        print("not recorded: the draft changed after that hash was taken, so the reviewer read "
+              "different text. Review it again.", file=sys.stderr)
+        return 1
+    write_attestation(a.draft, data, reviewer=a.reviewer, verdict=a.verdict, notes=a.notes)
+    print("recorded %s by %s in %s" % (a.verdict, a.reviewer, sidecar_path(a.draft)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -3,8 +3,11 @@
 See ../docs/provenance-contract.md for the contract.
 
 A deliverable is "backed" when a sidecar `<file>.provenance.json` exists, names the trusted
-promoter, and carries the sha256 of the file's CURRENT bytes. The promoter writes it from
-the bytes it just promoted, so any later edit to the file breaks the match.
+promoter, and carries the sha256 of the file's CURRENT text. The promoter writes it from
+the text it just promoted, so any later edit to the file breaks the match.
+
+The hash ignores line endings and a leading byte order mark. Git and Windows editors turn LF
+into CRLF without anyone changing a word, and that must not read as an edit.
 
 Honest limit: the `promoter` field is a convention, not a signature. Anything with write
 access can forge a matching sidecar. What this buys is that drift is caught and a forgery
@@ -18,15 +21,19 @@ TRUSTED_PROMOTER = "promote.py"
 
 
 def sha256_bytes(data):
+    """sha256 of the text with CRLF and CR read as LF, and no byte order mark."""
     if isinstance(data, str):
         data = data.encode("utf-8")
+    if data.startswith(b"\xef\xbb\xbf"):
+        data = data[3:]
+    data = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
     return hashlib.sha256(data).hexdigest()
 
 
 def sha256_file(path):
     try:
         with open(path, "rb") as f:
-            return hashlib.sha256(f.read()).hexdigest()
+            return sha256_bytes(f.read())
     except OSError:
         return None
 
